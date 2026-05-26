@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>EARTH 2066: SURVIVOR</title>
+    <style>
+        body {
+            margin: 0; padding: 0; overflow: hidden;
+            background-color: #0d0805; font-family: 'Courier New', monospace;
+            user-select: none; -webkit-user-select: none;
+        }
+        /* Character Selection Screen Overlap */
+        #menu-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(15, 10, 10, 0.95); z-index: 100;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: #ff3333; text-align: center; padding: 20px; box-sizing: border-box;
+        }
+        .menu-title { font-size: 28px; margin-bottom: 5px; font-weight: bold; text-shadow: 0 0 10px #ff3333; }
+        .menu-sub { color: #888; font-size: 12px; margin-bottom: 20px; }
+        .grid-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; width: 100%; max-width: 500px; }
+        .job-btn {
+            background: #221111; color: #ff5555; border: 2px solid #ff3333;
+            padding: 15px; font-family: 'Courier New', monospace; font-size: 14px;
+            cursor: pointer; border-radius: 5px;
+        }
+        .job-btn:active { background: #ff3333; color: #000; }
+
+        /* Gameplay HUD */
+        #hud {
+            position: absolute; top: 15px; left: 15px;
+            color: #ff5555; text-shadow: 2px 2px 0px #000; font-size: 13px;
+            pointer-events: none; z-index: 10; background: rgba(0,0,0,0.6);
+            padding: 12px; border: 1px solid #ff3333; display: none;
+        }
+        #crosshair {
+            position: absolute; top: 50%; left: 50%; width: 10px; height: 10px;
+            transform: translate(-50%, -50%); color: #ff3333; font-weight: bold;
+            pointer-events: none; z-index: 10; display: none;
+        }
+        /* Mobile Control Layouts */
+        #joystick-zone {
+            position: absolute; bottom: 30px; left: 40px; width: 110px; height: 110px;
+            background: rgba(255, 0, 0, 0.05); border: 2px solid #ff3333; border-radius: 50%;
+            z-index: 20; touch-action: none; display: none;
+        }
+        #joystick-knob {
+            position: absolute; top: 35px; left: 35px; width: 40px; height: 40px;
+            background: #ff3333; border-radius: 50%; opacity: 0.7;
+        }
+        #look-zone {
+            position: absolute; top: 0; right: 0; width: 60%; height: 100%;
+            z-index: 5; touch-action: none; display: none;
+        }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="menu-screen">
+        <div class="menu-title">[ EARTH: 2066 ]</div>
+        <div class="menu-sub">THE WORLD IS DEAD. CHOOSE YOUR PRE-WAR BACKGROUND TO SPAWN.</div>
+        <div class="grid-layout">
+            <button class="job-btn" onclick="spawnPlayer('Mechanic', 2, 1, 15, 5)">MECHANIC<br><span style="font-size:10px;color:#aaa;">+15 Fuel, Wrench</span></button>
+            <button class="job-btn" onclick="spawnPlayer('Ex-Military', 4, 3, 2, 45)">EX-MILITARY<br><span style="font-size:10px;color:#aaa;">+45 Ammo, Rifle</span></button>
+            <button class="job-btn" onclick="spawnPlayer('Nurse Student', 6, 6, 0, 0)">NURSE STUDENT<br><span style="font-size:10px;color:#aaa;">+6 Water, Meds</span></button>
+            <button class="job-btn" onclick="spawnPlayer('Lawyer', 3, 2, 5, 10)">LAWYER<br><span style="font-size:10px;color:#aaa;">High Barter Modifier</span></button>
+        </div>
+    </div>
+
+    <div id="hud">
+        <strong>ROLE: <span id="hud-role">NONE</span></strong><br>
+        STATUS: <span style="color:#39ff14;">ALIVE</span><br>
+        -------------------------<br>
+        💧 WATER: <span id="hud-water">0</span>L<br>
+        🥫 FOOD: <span id="hud-food">0</span> MREs<br>
+        ⚡ FUEL: <span id="hud-fuel">0</span> GAL<br>
+        ⚔️ AMMO: <span id="hud-ammo">0</span> RDS
+    </div>
+
+    <div id="crosshair">+</div>
+    <div id="joystick-zone"><div id="joystick-knob"></div></div>
+    <div id="look-zone"></div>
+
+    <script>
+        // Game Inventory State
+        let inventory = { role: "", water: 0, food: 0, fuel: 0, ammo: 0 };
+
+        // --- 1. SETUP ENGINE & APOCALYPSE ATMOSPHERE ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x3a1505); // Radioactive orange sky
+        scene.fog = new THREE.FogExp2(0x3a1505, 0.035); // Heavy nuclear fog
+
+        const cameraNode = new THREE.Object3D();
+        const fpsCamera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        fpsCamera.position.set(0, 1.8, 0); 
+        cameraNode.add(fpsCamera);
+        scene.add(cameraNode);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // Lights
+        const ambientLight = new THREE.AmbientLight(0x221105, 2.0);
+        scene.add(ambientLight);
+        const sun = new THREE.DirectionalLight(0xff5500, 0.8);
+        sun.position.set(20, 40, 20);
+        scene.add(sun);
+
+        // Scorched Earth Ground
+        const floorGeo = new THREE.PlaneGeometry(600, 600);
+        const floorMat = new THREE.MeshStandardMaterial({ color: 0x160f0c, roughness: 1.0 });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        scene.add(floor);
+
+        // Blasted Monolith Ruins
+        const ruinGeo = new THREE.BoxGeometry(5, 25, 5);
+        const ruinMat = new THREE.MeshStandardMaterial({ color: 0x0a0706, roughness: 1.0 });
+        for (let i = 0; i < 50; i++) {
+            const ruin = new THREE.Mesh(ruinGeo, ruinMat);
+            ruin.position.set((Math.random() - 0.5) * 400, 12.5, (Math.random() - 0.5) * 400);
+            scene.add(ruin);
+        }
+
+        // --- 2. LOOT CRATES GENERATION SYSTEM ---
+        const lootItems = [];
+        const types = ['water', 'food', 'ammo'];
+        const colors = { water: 0x0088ff, food: 0x00ff55, ammo: 0xffcc00 };
+
+        function spawnLootBox(x, z, type) {
+            const boxGeo = new THREE.BoxGeometry(1.2, 1.2, 1.2);
+            const boxMat = new THREE.MeshStandardMaterial({ color: colors[type], emissive: colors[type], emissiveIntensity: 0.3 });
+            const box = new THREE.Mesh(boxGeo, boxMat);
+            box.position.set(x, 0.6, z);
+            box.userData = { type: type };
+            scene.add(box);
+            lootItems.push(box);
+        }
+
+        // Drop 30 random supply crates across the sector
+        for(let i=0; i<30; i++) {
+            let t = types[Math.floor(Math.random() * types.length)];
+            spawnLootBox((Math.random() - 0.5)*300, (Math.random() - 0.5)*300, t);
+        }
+
+        // --- 3. CHARACTER SPAWN MANAGEMENT ---
+        function spawnPlayer(role, wat, fd, fl, am) {
+            inventory.role = role;
+            inventory.water = wat;
+            inventory.food = fd;
+            inventory.fuel = fl;
+            inventory.ammo = am;
+
+            // UI updates
+            document.getElementById('hud-role').innerText = role.toUpperCase();
+            document.getElementById('hud-water').innerText = wat;
+            document.getElementById('hud-food').innerText = fd;
+            document.getElementById('hud-fuel').innerText = fl;
+            document.getElementById('hud-ammo').innerText = am;
+
+            // Show HUD / Hide Menu
+            document.getElementById('menu-screen').style.display = 'none';
+            document.getElementById('hud').style.display = 'block';
+            document.getElementById('crosshair').style.display = 'block';
+            document.getElementById('joystick-zone').style.display = 'block';
+            document.getElementById('look-zone').style.display = 'block';
+        }
+
+        // --- 4. TOUCH AND MOVEMENT CONTROLS ---
+        let moveInput = { x: 0, y: 0 };
+        let rotationInput = { x: 0, y: 0 };
+
+        const knob = document.getElementById('joystick-knob');
+        let joystickActive = false, joyTouchId = null, joyStartX = 0, joyStartY = 0;
+
+        document.getElementById('joystick-zone').addEventListener('touchstart', (e) => {
+            const touch = e.changedTouches[0];
+            joystickActive = true; joyTouchId = touch.identifier;
+            joyStartX = touch.clientX; joyStartY = touch.clientY;
+        });
+
+        window.addEventListener('touchmove', (e) => {
+            if (!joystickActive) return;
+            for (let i = 0; i < e.touches.length; i++) {
+                if (e.touches[i].identifier === joyTouchId) {
+                    const touch = e.touches[i];
+                    let dx = touch.clientX - joyStartX;
+                    let dy = touch.clientY - joyStartY;
+                    let dist = Math.sqrt(dx*dx + dy*dy);
+                    if (dist > 35) { dx = (dx/dist)*35; dy = (dy/dist)*35; }
+                    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+                    moveInput.x = dx / 35; moveInput.y = dy / 35;
+                }
+            }
+        });
+
+        const dropJoystick = () => { joystickActive = false; knob.style.transform = 'translate(0px,0px)'; moveInput = {x:0, y:0}; };
+        window.addEventListener('touchend', dropJoystick);
+
+        // Look Touch Logic
+        let lookActive = false, lookTouchId = null, lastLookX = 0, lastLookY = 0;
+        document.getElementById('look-zone').addEventListener('touchstart', (e) => {
+            const touch = e.changedTouches[0];
+            lookActive = true; lookTouchId = touch.identifier;
+            lastLookX = touch.clientX; lastLookY = touch.clientY;
+        });
+
+        window.addEventListener('touchmove', (e) => {
+            if (!lookActive) return;
+            for (let i = 0; i < e.touches.length; i++) {
+                if (e.touches[i].identifier === lookTouchId) {
+                    const touch = e.touches[i];
+                    rotationInput.x -= (touch.clientX - lastLookX) * 0.006;
+                    rotationInput.y -= (touch.clientY - lastLookY) * 0.006;
+                    rotationInput.y = Math.max(-Math.PI/2.2, Math.min(Math.PI/2.2, rotationInput.y));
+                    lastLookX = touch.clientX; lastLookY = touch.clientY;
+                }
+            }
+        });
+        window.addEventListener('touchend', () => { lookActive = false; });
+
+        // --- 5. SYSTEM COLLISION & INTERACTION ENGINE ---
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+
+            cameraNode.rotation.y = rotationInput.x;
+            fpsCamera.rotation.x = rotationInput.y;
+
+            if (moveInput.x !== 0 || moveInput.y !== 0) {
+                const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(cameraNode.quaternion);
+                const side = new THREE.Vector3(1, 0, 0).applyQuaternion(cameraNode.quaternion);
+                forward.y = 0; side.y = 0;
+                forward.normalize(); side.normalize();
+
+                cameraNode.position.addScaledVector(forward, -moveInput.y * 10.0 * delta);
+                cameraNode.position.addScaledVector(side, moveInput.x * 10.0 * delta);
+            }
+
+            // Loop to check if player collides with a supply box
+            for (let i = lootItems.length - 1; i >= 0; i--) {
+                let box = lootItems[i];
+                let dist = cameraNode.position.distanceTo(box.position);
+                
+                if (dist < 2.0) { // Radius to pick up item
+                    let type = box.userData.type;
+                    if (type === 'water') { inventory.water += 2; document.getElementById('hud-water').innerText = inventory.water; }
+                    if (type === 'food') { inventory.food += 1; document.getElementById('hud-food').innerText = inventory.food; }
+                    if (type === 'ammo') { inventory.ammo += 15; document.getElementById('hud-ammo').innerText = inventory.ammo; }
+
+                    scene.remove(box);
+                    lootItems.splice(i, 1);
+                }
+            }
+
+            renderer.render(scene, fpsCamera);
+        }
+
+        window.addEventListener('resize', () => {
+            fpsCamera.aspect = window.innerWidth / window.innerHeight;
+            fpsCamera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
